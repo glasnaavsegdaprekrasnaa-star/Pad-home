@@ -1,0 +1,186 @@
+name: Build Pad Home APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Prepare Pad Home
+        run: |
+          mkdir -p PadHome
+          cat > PadHome/build.gradle <<'PADHOME_SOURCE'
+          plugins { id 'com.android.application' version '8.10.1' }
+          android {
+              namespace 'dev.pad.home'
+              compileSdk 36
+              defaultConfig {
+                  applicationId 'dev.pad.home'
+                  minSdk 29
+                  targetSdk 36
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          PADHOME_SOURCE
+          mkdir -p PadHome
+          cat > PadHome/settings.gradle <<'PADHOME_SOURCE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'PadHome'
+          PADHOME_SOURCE
+          mkdir -p PadHome/src/main
+          cat > PadHome/src/main/AndroidManifest.xml <<'PADHOME_SOURCE'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
+          <application android:label="Pad Home" android:theme="@android:style/Theme.Material.NoActionBar">
+          <activity android:name=".Home" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
+          <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
+          <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+          </activity></application></manifest>
+          PADHOME_SOURCE
+          mkdir -p PadHome/src/main/java/dev/pad/home
+          cat > PadHome/src/main/java/dev/pad/home/Home.java <<'PADHOME_SOURCE'
+          package dev.pad.home;
+          
+          import android.app.Activity;
+          import android.content.*;
+          import android.content.pm.*;
+          import android.graphics.*;
+          import android.graphics.drawable.*;
+          import android.os.Bundle;
+          import android.text.*;
+          import android.view.*;
+          import android.widget.*;
+          import java.util.*;
+          
+          public class Home extends Activity {
+              LinearLayout root;
+              GridLayout grid;
+              EditText search;
+              List<ResolveInfo> apps;
+              int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+          
+              public void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  root = new LinearLayout(this);
+                  root.setOrientation(1);
+                  root.setFocusableInTouchMode(true);
+                  root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff1839e6,0xff080849}));
+                  root.setOnApplyWindowInsetsListener((v,i)->{
+                      root.setPadding(dp(20)+i.getSystemWindowInsetLeft(),dp(12)+i.getSystemWindowInsetTop(),
+                          dp(20)+i.getSystemWindowInsetRight(),dp(8)+i.getSystemWindowInsetBottom());
+                      return i;
+                  });
+                  setContentView(root);
+                  TextClock clock = new TextClock(this);
+                  clock.setTextSize(48);
+                  clock.setTextColor(-1);
+                  root.addView(clock);
+                  search = new EditText(this);
+                  search.setSingleLine();
+                  search.setHint("Поиск приложений");
+                  search.setTextColor(0xff171734);
+                  search.setHintTextColor(0xff484863);
+                  search.setPadding(dp(18),0,dp(18),0);
+                  GradientDrawable pill = new GradientDrawable();
+                  pill.setColor(0xffd5d4ff);
+                  pill.setCornerRadius(dp(28));
+                  search.setBackground(pill);
+                  root.addView(search,-1,dp(52));
+                  ScrollView scroll = new ScrollView(this);
+                  root.addView(scroll);
+                  grid = new GridLayout(this);
+                  scroll.addView(grid);
+                  search.addTextChangedListener(new TextWatcher(){
+                      public void beforeTextChanged(CharSequence s,int a,int c,int f){}
+                      public void afterTextChanged(Editable s){}
+                      public void onTextChanged(CharSequence s,int a,int b,int c){ render(); }
+                  });
+              }
+              protected void onResume(){
+                  super.onResume();
+                  Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                  apps = getPackageManager().queryIntentActivities(query,0);
+                  apps.sort(new ResolveInfo.DisplayNameComparator(getPackageManager()));
+                  render();
+              }
+              void render(){
+                  if(apps==null)return;
+                  grid.removeAllViews();
+                  int columns=Math.min(6,Math.max(2,(getResources().getConfiguration().screenWidthDp-40)/96));
+                  grid.setColumnCount(columns);
+                  String filter=search.getText().toString().trim().toLowerCase(Locale.getDefault());
+                  for(ResolveInfo app:apps){
+                      ActivityInfo info=app.activityInfo;
+                      String name=app.loadLabel(getPackageManager()).toString();
+                      if(info.packageName.equals(getPackageName()) || !name.toLowerCase(Locale.getDefault()).contains(filter))continue;
+                      LinearLayout cell=new LinearLayout(this);
+                      cell.setOrientation(1);
+                      cell.setGravity(Gravity.CENTER);
+                      ImageView icon=new ImageView(this);
+                      icon.setBackground(new Flower());
+                      icon.setPadding(dp(12),dp(12),dp(12),dp(12));
+                      icon.setImageDrawable(app.loadIcon(getPackageManager()));
+                      cell.addView(icon,dp(62),dp(62));
+                      TextView label=new TextView(this);
+                      label.setSingleLine();
+                      label.setEllipsize(TextUtils.TruncateAt.END);
+                      label.setText(name);
+                      label.setTextColor(-1);
+                      cell.addView(label);
+                      cell.setFocusable(true);
+                      cell.setOnClickListener(v->{
+                          try { startActivity(Intent.makeMainActivity(new ComponentName(info.packageName,info.name))); }
+                          catch(ActivityNotFoundException | SecurityException ex){ Toast.makeText(this,"Приложение недоступно",0).show(); }
+                      });
+                      GridLayout.LayoutParams p=new GridLayout.LayoutParams();
+                      p.width=0;
+                      p.height=dp(106);
+                      p.columnSpec=GridLayout.spec(GridLayout.UNDEFINED,1f);
+                      grid.addView(cell,p);
+                  }
+                  if(grid.getChildCount()==0){
+                      TextView empty=new TextView(this);
+                      empty.setText("Ничего не найдено");
+                      grid.addView(empty);
+                  }
+              }
+              static class Flower extends Drawable {
+                  Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+                  public void draw(Canvas c){
+                      Rect b=getBounds();
+                      Path path=new Path();
+                      for(int i=0;i<180;i++){
+                          double a=i*Math.PI/90;
+                          double r=b.width()*(0.446-0.05*Math.cos(6*a));
+                          float x=(float)(b.exactCenterX()+r*Math.cos(a));
+                          float y=(float)(b.exactCenterY()+r*Math.sin(a));
+                          if(i==0)path.moveTo(x,y); else path.lineTo(x,y);
+                      }
+                      path.close();
+                      paint.setColor(0xffd5d4ff);
+                      c.drawPath(path,paint);
+                  }
+                  public void setAlpha(int a){paint.setAlpha(a);}
+                  public void setColorFilter(ColorFilter f){paint.setColorFilter(f);}
+                  public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+              }
+          }
+          PADHOME_SOURCE
+      - run: gradle -p PadHome assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PadHome-APK
+          path: PadHome/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
